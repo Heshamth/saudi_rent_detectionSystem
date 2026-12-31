@@ -2,6 +2,7 @@ from fastapi import FastAPI, HTTPException
 import pandas as pd
 import joblib
 from pydantic import BaseModel, Field
+import sqlite3
 
 
 #this is the API that will serve our model
@@ -10,6 +11,22 @@ app = FastAPI(title="Saudi Rent Detection System")
 saved_model = joblib.load("model.joblib")
 model = saved_model["model"]
 columns = saved_model["columns"]
+
+#we create table once if it doesnt exist, so we can save the predictions to it
+conn = sqlite3.connect("predictions.db")
+conn.execute("""
+CREATE TABLE IF NOT EXISTS predictions (
+id INTEGER PRIMARY KEY,
+city TEXT,
+district TEXT,
+size REAL,
+price INTEGER,
+details TEXT,
+created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+)
+""")
+conn.commit()
+conn.close()
 
 #what the user must send to the API to get a prediction
 class House(BaseModel):
@@ -64,8 +81,24 @@ def predict(house: House):
     row[district] = 1
 
     price = model.predict(row)[0]
-    return {"predicted_price": round(price)}
-    
+    price = round(price)
+
+    conn = sqlite3.connect("predictions.db")
+    conn.execute(
+        "INSERT INTO predictions (city, district, size, price, details) VALUES (?, ?, ?, ?, ?)",
+        (house.city, house.district, house.size, price, house.model_dump_json()),
+    )
+    conn.commit()
+    conn.close()
+
+    return {"predicted_price": price}
+
+@app.get("/history") #this will return the history of predictions made by the API
+def history():
+    conn = sqlite3.connect("predictions.db")
+    rows = conn.execute("SELECT * FROM predictions ORDER BY id DESC LIMIT 10").fetchall()
+    conn.close()
+    return {"Prediction": rows}
 
 
 
